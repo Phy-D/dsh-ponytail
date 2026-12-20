@@ -1,5 +1,7 @@
 # DSH Go 市场上架准备
 
+> **历史文档，仅保留用于追溯原适配版 `KratosLee-6/dsh-ponytail` / `dsh-ponytail-kratos`。** 本 Fork `Phy-D/dsh-ponytail` 的包名是 `dsh-ponytail-phy-d`（`private: true`），只通过 GitHub Release 分发，不发布 npm、不提交 DSH Go 市场；下文及同目录扫描 JSON 中的旧包名和已发布状态均不属于本 Fork。
+
 DSH Go 官方市场（`ccch1mneyyy/dsh-go-market`）只收录 **npm 上已发布的精确版本**。本仓库的 npm 包名是 `dsh-ponytail-kratos`（新包名，避免占用上游 `@dietrichgebert/ponytail`）。
 
 ## 当前状态

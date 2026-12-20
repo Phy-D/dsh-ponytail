@@ -14,6 +14,8 @@ jobs:
 
   publish:
     needs: test
+    # This fork installs from GitHub only; keep the upstream npm publish channel untouched.
+    if: github.repository == 'KratosLee-6/dsh-ponytail'
     runs-on: ubuntu-latest
     permissions:
       contents: read

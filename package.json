@@ -1,6 +1,7 @@
 {
-  "name": "dsh-ponytail-kratos",
-  "version": "5.4.0",
+  "name": "dsh-ponytail-phy-d",
+  "version": "5.5.0",
+  "private": true,
   "description": "Ponytail lazy senior dev mode for DeepSeek Harness (DSH): minimal-change prompt rules, /ponytail levels, and the bundled review skills.",
   "keywords": ["ponytail", "skills", "dsh", "dsh-plugin", "dsh-bundle", "deepseek-harness"],
   "license": "MIT",
@@ -8,13 +9,19 @@
     "name": "Dietrich Gebert",
     "url": "https://github.com/DietrichGebert"
   },
-  "homepage": "https://github.com/KratosLee-6/dsh-ponytail",
+  "contributors": [
+    {
+      "name": "KratosLee-6",
+      "url": "https://github.com/KratosLee-6"
+    }
+  ],
+  "homepage": "https://github.com/Phy-D/dsh-ponytail",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/KratosLee-6/dsh-ponytail.git"
+    "url": "git+https://github.com/Phy-D/dsh-ponytail.git"
   },
   "bugs": {
-    "url": "https://github.com/KratosLee-6/dsh-ponytail/issues"
+    "url": "https://github.com/Phy-D/dsh-ponytail/issues"
   },
   "main": "./dsh/index.mjs",
   "exports": {
@@ -40,12 +47,18 @@
   "engines": {
     "dsh": "^0.3.0-rc.4"
   },
+  "dependencies": {
+    "zod": "^4.6.6"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-storage-domain": ">=0.3.0-rc.4 <0.4.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.4"
+  },
   "dsh": {
     "bundle": {
       "patch": "./dsh/cordis.patch.yml"
     }
-  },
-  "publishConfig": {
-    "access": "public"
   }
 }

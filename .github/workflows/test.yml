@@ -32,6 +32,9 @@ jobs:
       - name: Check version consistency
         run: node scripts/check-versions.js
 
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
       - name: Run tests
         run: npm test
 
@@ -47,4 +50,3 @@ jobs:
           node-version: '22'
       - run: node --test tests/hooks-windows.test.js
       - run: node --test tests/config-atomic-write.test.js
-

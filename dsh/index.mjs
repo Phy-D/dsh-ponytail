@@ -4,27 +4,32 @@
  * Adapts the original Ponytail prompts and skills to one DSH Host plugin:
  * - a system-prompt section carrying the active level's instructions;
  * - the `/ponytail` command switching level per session (off/lite/full/ultra),
- *   reporting status, and persisting a default through Ponytail's own config file;
+ *   reporting status, resetting a session override, and persisting a default
+ *   through Ponytail's own config file;
+ * - durable per-session overrides keyed by the DSH session id in the native
+ *   `ctx.storageDomain` store (domain `ponytail_session_modes`);
  * - the bundled skills registered as runtime skills so `/ponytail-review`,
  *   `/ponytail-audit`, ... and the `skill` tool resolve them.
  *
  * Upstream hooks (`hooks/ponytail-config.js`, `hooks/ponytail-instructions.js`)
  * are reused unchanged so levels, filtering, and config precedence stay in step
- * with the original project. See README.md for attribution.
+ * with the original project. The DSH adapter's own default is `off`. See
+ * README.md for attribution.
  *
- * @module dsh-ponytail-kratos/dsh
+ * @module dsh-ponytail-phy-d/dsh
  */
 
 import { createRequire } from 'node:module'
 import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { z } from 'zod'
+import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
 
 const require = createRequire(import.meta.url)
 const {
-  DEFAULT_MODE,
   normalizeMode,
-  getDefaultMode,
+  getConfigPath,
   isDeactivationCommand,
   writeDefaultMode,
 } = require('../hooks/ponytail-config.js')
@@ -33,19 +38,40 @@ const { getPonytailInstructions } = require('../hooks/ponytail-instructions.js')
 /** Cordis plugin name. */
 export const name = 'dsh-ponytail'
 
-/** The prompt registry this row contributes to. */
-export const inject = ['systemPrompt']
+/** The prompt registry and session storage this row contributes to. */
+export const inject = ['systemPrompt', 'storageDomain']
 
 const PLUGIN_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const SKILLS_DIR = join(PLUGIN_ROOT, 'skills')
-const COMMAND_HINT = '[lite|full|ultra|off|status|default <mode>]'
+const COMMAND_HINT = '[lite|full|ultra|off|reset|status|default <mode>]'
+const RUNTIME_MODES = ['off', 'lite', 'full', 'ultra']
+
+/** Adapter default when neither the row config, the env var, nor upstream config names a mode. */
+export const PLUGIN_DEFAULT_MODE = 'off'
+
+/** Native DSH storage domain holding one record per session id. */
+export const SESSION_MODE_DOMAIN = 'ponytail_session_modes'
+const SESSION_TABLE = 'sessions'
 
 /**
- * Validate the row's config. Only `defaultMode` is accepted; omitting it lets
- * the upstream resolver decide (PONYTAIL_DEFAULT_MODE, then the upstream config
- * file, then `full`).
+ * Durable per-session mode records. `per-record` keeps one document per
+ * session under DSH's storage root; `backup-and-skip` moves a single corrupt
+ * record aside instead of making every session fall back to memory-only.
+ */
+export const sessionModeDomainSpec = defineDomain({
+  name: SESSION_MODE_DOMAIN,
+  version: 1,
+  layout: 'per-record',
+  invalidRecords: 'backup-and-skip',
+  tables: {
+    sessions: domainTable(z.object({ mode: z.enum(RUNTIME_MODES) })),
+  },
+})
+
+/**
+ * Validate the row's config. Only `defaultMode` is accepted.
  * @param config raw row config.
- * @returns the pinned default mode, or undefined to delegate to upstream.
+ * @returns the pinned default mode, or undefined to resolve env/config/off.
  */
 function resolveConfig(config) {
   const cfg = config ?? {}
@@ -63,6 +89,25 @@ function resolveConfig(config) {
     throw new TypeError(`dsh-ponytail config defaultMode must be one of off, lite, full, ultra (got ${JSON.stringify(cfg.defaultMode)})`)
   }
   return mode
+}
+
+/**
+ * Resolve the global default: upstream's env var, then its config file, then
+ * this adapter's `off`. Upstream's own fallback (`full`) is intentionally not
+ * inherited here because unconfigured DSH sessions must start with Ponytail off.
+ * @returns the effective global default mode.
+ */
+export function readGlobalDefault() {
+  const envMode = normalizeMode(process.env.PONYTAIL_DEFAULT_MODE)
+  if (envMode) return envMode
+  try {
+    const raw = readFileSync(getConfigPath(), 'utf8').replace(/^\uFEFF/, '')
+    const fileMode = normalizeMode(JSON.parse(raw).defaultMode)
+    if (fileMode) return fileMode
+  } catch {
+    // Missing, unreadable, or invalid upstream config falls through to the DSH default.
+  }
+  return PLUGIN_DEFAULT_MODE
 }
 
 /**
@@ -126,9 +171,9 @@ export function loadSkills() {
     const userInvocable = fields['disable-model-invocation'] === 'true' || fields['user-invocable'] !== 'false'
     skills.push({
       name: skillName,
-      description,
       content: body,
       invocation: { modelInvocable, userInvocable: skillName === 'ponytail' ? false : userInvocable },
+      description,
     })
   }
   return skills
@@ -137,12 +182,12 @@ export function loadSkills() {
 /**
  * Interpret the `/ponytail` argument grammar, mirroring the original Pi/OpenCode command.
  * @param rawInput command text after `/ponytail`.
- * @param currentMode the session's current mode.
- * @param fallbackMode the configured default mode.
+ * @param currentMode the session's current effective mode.
+ * @param fallbackMode the configured global default mode.
  * @returns a parsed command.
  */
-export function parsePonytailCommand(rawInput, currentMode, fallbackMode = DEFAULT_MODE) {
-  const fallback = normalizeMode(fallbackMode) ?? DEFAULT_MODE
+export function parsePonytailCommand(rawInput, currentMode, fallbackMode = PLUGIN_DEFAULT_MODE) {
+  const fallback = normalizeMode(fallbackMode) ?? PLUGIN_DEFAULT_MODE
   const text = String(rawInput || '').trim().toLowerCase()
   if (text === '') {
     if (currentMode && currentMode !== 'off') return { type: 'status' }
@@ -150,6 +195,7 @@ export function parsePonytailCommand(rawInput, currentMode, fallbackMode = DEFAU
   }
   const [primary, secondary] = text.split(/\s+/)
   if (primary === 'status') return { type: 'status' }
+  if (primary === 'reset') return { type: 'reset' }
   if (primary === 'default') {
     const mode = normalizeMode(secondary)
     return mode === null
@@ -162,16 +208,140 @@ export function parsePonytailCommand(rawInput, currentMode, fallbackMode = DEFAU
     : { type: 'set-mode', mode }
 }
 
+/** Read an optional Cordis service without requiring it as a hard dependency. */
+function optionalService(ctx, key) {
+  try {
+    if (typeof ctx.get === 'function') {
+      const service = ctx.get(key)
+      if (service !== undefined) return service
+    }
+  } catch {
+    // Fall through to the direct property used by simple test contexts.
+  }
+  return ctx[key]
+}
+
+/** Extract the stable DSH session id used as the durable record key. */
+function sessionIdOf(session) {
+  const id = session?.id
+  return typeof id === 'string' && id.length > 0 ? id : undefined
+}
+
+/** Render an error for a command result. */
+function errorText(error) {
+  return error?.message ?? String(error)
+}
+
+/**
+ * Drop records whose session no longer exists. Uses DSH's persisted session
+ * list plus the live session store, so hot reload never prunes an active session
+ * that has not flushed yet. If the registry cannot be read, nothing is pruned.
+ */
+async function pruneStaleOverrides(ctx, table, logWarning) {
+  let keys
+  try {
+    keys = [...table.keys()]
+  } catch (error) {
+    logWarning(`dsh-ponytail: cannot inspect session mode records: ${errorText(error)}`)
+    return
+  }
+  if (keys.length === 0) return
+  const persistence = optionalService(ctx, 'sessionPersistence')
+  if (persistence === undefined || typeof persistence.list !== 'function') return
+  let snapshots
+  try {
+    snapshots = await persistence.list()
+  } catch (error) {
+    logWarning(`dsh-ponytail: skipped stale session mode cleanup: ${errorText(error)}`)
+    return
+  }
+  const known = new Set()
+  for (const snapshot of snapshots ?? []) {
+    const id = snapshot?.header?.id
+    if (typeof id === 'string') known.add(id)
+  }
+  try {
+    const live = optionalService(ctx, 'sessions')
+    for (const session of live?.list?.() ?? []) {
+      if (typeof session?.id === 'string') known.add(session.id)
+    }
+  } catch {
+    // The persisted list is still authoritative for stored sessions.
+  }
+  const stale = keys.filter((key) => !known.has(key))
+  if (stale.length === 0) return
+  try {
+    await table.deleteMany(stale)
+  } catch (error) {
+    logWarning(`dsh-ponytail: failed to remove stale session mode records: ${errorText(error)}`)
+  }
+}
+
 /**
  * Register the prompt section, `/ponytail` command, and bundled skills.
  * @param ctx plugin context.
  * @param config row config (`defaultMode`).
  */
-export function apply(ctx, config) {
+export async function apply(ctx, config) {
   const pinnedDefault = resolveConfig(config)
-  const sessionModes = new WeakMap()
-  const defaultMode = () => pinnedDefault ?? normalizeMode(getDefaultMode()) ?? DEFAULT_MODE
-  const modeOf = (session) => sessionModes.get(session) ?? defaultMode()
+  const defaultMode = () => pinnedDefault ?? readGlobalDefault()
+  const logWarning = (message) => {
+    try {
+      ctx.logger?.warn?.(message)
+    } catch {
+      // Logging must never break prompt assembly or a command result.
+    }
+  }
+
+  let table
+  let storageError
+  let readErrorLogged = false
+  const pendingOverrides = new Map()
+  let pendingSeq = 0
+
+  const storageDomain = ctx.storageDomain ?? optionalService(ctx, 'storageDomain')
+  if (storageDomain !== undefined && typeof storageDomain.open === 'function') {
+    try {
+      const domain = await storageDomain.open(sessionModeDomainSpec)
+      ctx.effect(() => () => domain.close(), 'dsh-ponytail: session mode storage')
+      table = domain.table(SESSION_TABLE)
+      await pruneStaleOverrides(ctx, table, logWarning)
+    } catch (error) {
+      table = undefined
+      storageError = error
+      logWarning(`dsh-ponytail: session mode storage unavailable, session overrides cannot be saved: ${errorText(error)}`)
+    }
+  } else {
+    storageError = new Error('storageDomain service is unavailable')
+    logWarning(`dsh-ponytail: ${storageError.message}; session overrides cannot be saved`)
+  }
+
+  const storedMode = (id) => {
+    if (table === undefined) return undefined
+    try {
+      return normalizeMode(table.get(id)?.mode) ?? undefined
+    } catch (error) {
+      storageError = error
+      if (!readErrorLogged) {
+        readErrorLogged = true
+        logWarning(`dsh-ponytail: cannot read session mode records: ${errorText(error)}`)
+      }
+      return undefined
+    }
+  }
+
+  const overrideOf = (session) => {
+    const id = sessionIdOf(session)
+    if (id === undefined) return undefined
+    const pending = pendingOverrides.get(id)
+    if (pending !== undefined) return pending.mode
+    return storedMode(id)
+  }
+  const modeOf = (session) => overrideOf(session) ?? defaultMode()
+
+  const settlePending = (id, token) => {
+    if (pendingOverrides.get(id)?.token === token) pendingOverrides.delete(id)
+  }
 
   ctx.effect(() => ctx.systemPrompt.section({
     name: 'ponytail:instructions',
@@ -188,35 +358,63 @@ export function apply(ctx, config) {
   }), 'dsh-ponytail: instructions section')
 
   // "stop ponytail" / "normal mode" as the whole user message turns the level off,
-  // matching the upstream Pi/Claude behavior. The section text changes before
-  // the next step assembles.
+  // matching the upstream Pi/Claude behavior. The pending overlay makes the new
+  // level visible before the next step assembles, then clears once DSH's storage
+  // domain has durably written the same value.
   ctx.on('session/event', (session, event) => {
     if (event?.type !== 'user/message' || event.source?.kind !== 'user') return
     const text = (event.content ?? [])
       .filter((block) => block?.type === 'text')
       .map((block) => block.text)
       .join('\n')
-    if (isDeactivationCommand(text) && modeOf(session) !== 'off') sessionModes.set(session, 'off')
+    if (!isDeactivationCommand(text) || modeOf(session) === 'off') return
+    const id = sessionIdOf(session)
+    if (id === undefined) return
+    if (table === undefined) {
+      logWarning(`dsh-ponytail: cannot persist deactivation for session ${id}: ${errorText(storageError ?? new Error('session mode storage is unavailable'))}`)
+      return
+    }
+    const entry = { mode: 'off', token: ++pendingSeq }
+    pendingOverrides.set(id, entry)
+    Promise.resolve()
+      .then(() => table.put(id, { mode: 'off' }))
+      .then(() => settlePending(id, entry.token), (error) => {
+        settlePending(id, entry.token)
+        logWarning(`dsh-ponytail: failed to persist deactivation for session ${id}: ${errorText(error)}`)
+      })
   })
 
   ctx.inject(['commands'], (commandCtx) => {
     commandCtx.effect(() => commandCtx.commands.register({
       name: 'ponytail',
-      description: 'Switch ponytail intensity level (lite/full/ultra/off), report status, or set the default',
+      description: 'Switch ponytail intensity level (lite/full/ultra/off), reset or report the session mode, or set the default',
       input: { hint: COMMAND_HINT },
-      handler: ({ agent, rawInput }) => {
+      handler: async ({ agent, rawInput }) => {
         const session = agent.session
         const current = modeOf(session)
-        const parsed = parsePonytailCommand(rawInput, current, defaultMode())
+        const globalDefault = defaultMode()
+        const parsed = parsePonytailCommand(rawInput, current, globalDefault)
         if (parsed.type === 'status') {
-          return { kind: 'success', text: `Ponytail: current ${current} • default ${defaultMode()}` }
+          const override = overrideOf(session)
+          if (table === undefined || storageError !== undefined) {
+            return {
+              kind: 'success',
+              text: `Ponytail: current ${current} (inherited) • default ${globalDefault} • session override: unavailable`,
+            }
+          }
+          return {
+            kind: 'success',
+            text: override === undefined
+              ? `Ponytail: current ${current} (inherited) • default ${globalDefault} • session override: none`
+              : `Ponytail: current ${current} (session override) • default ${globalDefault} • session override: ${override}`,
+          }
         }
         if (parsed.type === 'set-default') {
           let written
           try {
             written = writeDefaultMode(parsed.mode)
           } catch (error) {
-            return { kind: 'error', text: `Failed to save default mode: ${error?.message ?? String(error)}` }
+            return { kind: 'error', text: `Failed to save default mode: ${errorText(error)}` }
           }
           if (!written) return { kind: 'error', text: 'Invalid default mode.' }
           const effective = defaultMode()
@@ -228,12 +426,52 @@ export function apply(ctx, config) {
           }
         }
         if (parsed.type === 'set-mode') {
-          sessionModes.set(session, parsed.mode)
+          const id = sessionIdOf(session)
+          if (id === undefined) {
+            return { kind: 'error', text: 'Failed to save ponytail mode: this session has no stable id.' }
+          }
+          if (table === undefined) {
+            return {
+              kind: 'error',
+              text: `Failed to save ponytail mode: ${errorText(storageError ?? new Error('session mode storage is unavailable'))}`,
+            }
+          }
+          try {
+            await table.put(id, { mode: parsed.mode })
+          } catch (error) {
+            return { kind: 'error', text: `Failed to save ponytail mode: ${errorText(error)}` }
+          }
           return { kind: 'success', text: `Ponytail mode set to ${parsed.mode}.` }
+        }
+        if (parsed.type === 'reset') {
+          const id = sessionIdOf(session)
+          if (id === undefined) {
+            return { kind: 'error', text: 'Failed to reset ponytail mode: this session has no stable id.' }
+          }
+          if (table === undefined) {
+            return {
+              kind: 'error',
+              text: `Failed to reset ponytail mode: ${errorText(storageError ?? new Error('session mode storage is unavailable'))}`,
+            }
+          }
+          let removed
+          try {
+            removed = await table.delete(id)
+          } catch (error) {
+            return { kind: 'error', text: `Failed to reset ponytail mode: ${errorText(error)}` }
+          }
+          pendingOverrides.delete(id)
+          const effective = defaultMode()
+          return {
+            kind: 'success',
+            text: removed
+              ? `Ponytail session override cleared; current mode ${effective} (inherited from default).`
+              : `Ponytail has no session override to clear; current mode ${effective} (inherited from default).`,
+          }
         }
         return {
           kind: 'error',
-          text: `Unknown ponytail mode "${parsed.mode ?? parsed.reason}". Use lite, full, ultra, off, status, or default <mode>.`,
+          text: `Unknown ponytail mode "${parsed.mode ?? parsed.reason}". Use lite, full, ultra, off, reset, status, or default <mode>.`,
         }
       },
     }), 'dsh-ponytail: /ponytail command')
