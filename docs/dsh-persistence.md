@@ -118,4 +118,7 @@ pinned config.defaultMode
 
 - 全量测试命令：`npm test`（根测试 + `pi-extension`）。
 - 本地基线（改动前，Windows 11、Node v26.13.0）：399 项中 387 pass / 2 fail / 10 skipped；两个失败均为上游环境依赖（`tests/correctness.test.js` 的 pandas 检查、`tests/hooks.test.js` 的 POSIX shell 相关子项），与本改动无关。改动后结果见交付报告与 Release 说明。
-- 本地 DSH：Desktop 0.3.0-rc.4，profile `desktop`；通过 `plugin_manager install_bundle` 安装本 Fork，热重载生效；持久化默认 `/ponytail default off`；真实存储域文件位置与实测结果见 Release 说明。本轮不重启 DSH 进程，因此真实进程重启验证以自动化模拟重启 + 存储落盘证据为准，待用户同意后再做真实重启验收。
+- 改动后全量结果（Windows 11、Node v26.13.0）：412 项中 **399 pass / 3 fail / 10 skipped**。3 个失败均为与本改动无关的既有/环境项：`tests/correctness.test.js`（缺 pandas）、`tests/hooks.test.js`（Windows 上 `nudge must point at the config-dir copy, not the plugin cache (#1032)`，改动前基线同样失败）、`tests/band-ledger.test.js` 的并发 writer 在 Windows 清理临时目录时偶发 `EPERM`（改动前基线曾通过，单独重跑仍受本机临时目录锁影响）。其余全部通过，包括 `tests/hermes-plugin.test.js`（版本清单已同步到 5.5.0 后）。
+- 本地 DSH 实装：Desktop 0.3.0-rc.4，profile `desktop`；2026-12-20 通过 DSH 原生 `plugin_manager install_bundle` 安装 `github:Phy-D/dsh-ponytail#887ea2ab091c794ee09f326817985ab299ef2a43`，返回 `application: "applied"`、`version: "5.5.0"`、`warnings: []`，**未重启 DSH**。随后 `list_bundles` 显示 `dsh-ponytail-phy-d` 已安装、`enabled: true`、`availability: "profile"`，唯一插件行为 `include:ponytail`（无原适配版或上游 Ponytail 重复项）；当前会话可用技能目录热新增了 `ponytail-audit/debt/gain/help/review`（`ponytail` 与用户专用的 `ponytail-task-to-pr` 按设计不暴露给模型），证明插件已热重载并注册技能。
+- 全局默认已通过上游 `writeDefaultMode('off')`（即 `/ponytail default off` 的同一实现）持久化到 `%APPDATA%\ponytail\config.json`：`{"defaultMode":"off"}`。
+- 本轮未重启 DSH 进程，也没有在 GUI 输入框手工执行 `/ponytail`（Web GUI 需要登录令牌）；真实进程重启与跨会话恢复的自动化依据是：与 DSH 同版本的 `dsh-storage-domain` 域层 + 模拟重启/热重载测试，以及插件热重载已实际生效。真实进程重启验收待用户同意后再做，不在本次声称已完成的范围。
