@@ -119,6 +119,27 @@ pinned config.defaultMode
 - 全量测试命令：`npm test`（根测试 + `pi-extension`）。
 - 本地基线（改动前，Windows 11、Node v26.13.0）：399 项中 387 pass / 2 fail / 10 skipped；两个失败均为上游环境依赖（`tests/correctness.test.js` 的 pandas 检查、`tests/hooks.test.js` 的 POSIX shell 相关子项），与本改动无关。改动后结果见交付报告与 Release 说明。
 - 改动后全量结果（Windows 11、Node v26.13.0）：412 项中 **399 pass / 3 fail / 10 skipped**。3 个失败均为与本改动无关的既有/环境项：`tests/correctness.test.js`（缺 pandas）、`tests/hooks.test.js`（Windows 上 `nudge must point at the config-dir copy, not the plugin cache (#1032)`，改动前基线同样失败）、`tests/band-ledger.test.js` 的并发 writer 在 Windows 清理临时目录时偶发 `EPERM`（改动前基线曾通过，单独重跑仍受本机临时目录锁影响）。其余全部通过，包括 `tests/hermes-plugin.test.js`（版本清单已同步到 5.5.0 后）。
-- 本地 DSH 实装：Desktop 0.3.0-rc.4，profile `desktop`；2026-12-20 通过 DSH 原生 `plugin_manager install_bundle` 安装 `github:Phy-D/dsh-ponytail#887ea2ab091c794ee09f326817985ab299ef2a43`，返回 `application: "applied"`、`version: "5.5.0"`、`warnings: []`，**未重启 DSH**。随后 `list_bundles` 显示 `dsh-ponytail-phy-d` 已安装、`enabled: true`、`availability: "profile"`，唯一插件行为 `include:ponytail`（无原适配版或上游 Ponytail 重复项）；当前会话可用技能目录热新增了 `ponytail-audit/debt/gain/help/review`（`ponytail` 与用户专用的 `ponytail-task-to-pr` 按设计不暴露给模型），证明插件已热重载并注册技能。
+- 本地 DSH 实装：Desktop 0.3.0-rc.4，profile `desktop`；2026-12-20 通过 DSH 原生 `plugin_manager install_bundle` 安装 `github:Phy-D/dsh-ponytail#887ea2ab091c794ee09f326817985ab299ef2a43`，返回 `application: "applied"`、`version: "5.5.0"`、`warnings: []`，安装阶段**未重启 DSH**、由热重载生效。随后 `list_bundles` 显示 `dsh-ponytail-phy-d` 已安装、`enabled: true`、`availability: "profile"`，唯一插件行为 `include:ponytail`（无原适配版或上游 Ponytail 重复项）；当前会话可用技能目录热新增了 `ponytail-audit/debt/gain/help/review`（`ponytail` 与用户专用的 `ponytail-task-to-pr` 按设计不暴露给模型），证明插件已热重载并注册技能。
 - 全局默认已通过上游 `writeDefaultMode('off')`（即 `/ponytail default off` 的同一实现）持久化到 `%APPDATA%\ponytail\config.json`：`{"defaultMode":"off"}`。
-- 本轮未重启 DSH 进程，也没有在 GUI 输入框手工执行 `/ponytail`（Web GUI 需要登录令牌）；真实进程重启与跨会话恢复的自动化依据是：与 DSH 同版本的 `dsh-storage-domain` 域层 + 模拟重启/热重载测试，以及插件热重载已实际生效。真实进程重启验收待用户同意后再做，不在本次声称已完成的范围。
+
+### 真实重启与 CUA GUI 验收（2026-12-20 18:12 CST）
+
+- 通过 CUA 控制 DSH Desktop 窗口创建并命名三个测试会话（每个都发送了一条普通消息以获得持久会话标题）：
+  - A `session-fbd79af3-411a-4fe9-acc8-edadbdd0a04c`：`/ponytail full`；
+  - B `session-6f74ac44-244f-4d9f-9462-1f09efeb0756`：先 `/ponytail status`（`current off (inherited) • default off • session override: none`），再 `/ponytail full`、`/ponytail ultra`；
+  - C `session-d5bb4e8f-5c5f-4c34-a58f-4e7e5e6e8a45`：不设置模式，`/ponytail status` 为 `current off (inherited) • default off • session override: none`。
+- 重启前真实落盘：`storages/ponytail_session_modes/sessions/session-fbd79af3-...json` = `{"version":1,"record":{"mode":"full"}}`，`session-6f74ac44-...json` = `{"version":1,"record":{"mode":"ultra"}}`，C 无文件。
+- **真实重启**：用 WMI 脱离 DSH 进程树的外置 watcher 先 `taskkill /PID 5756 /T /F` 终止 Electron 主进程树、再重新启动 `DeepSeek Harness.exe`；日志记录旧主进程 PID 5756 → 新主进程 PID 48644、新 Host PID 34976、新 GUI 地址 `127.0.0.1:9794`（原 10842）。`dsh-session-auto-resume` 的 `session_auto_resume.json` 记录本会话状态 `resumed`，本会话在新 Host 中自动继续。
+- 重启后通过 CUA 点击侧栏重新打开历史会话并执行 `/ponytail status`，真实 GUI 返回：
+  - A：`Ponytail: current full (session override) • default off • session override: full`
+  - B：`Ponytail: current ultra (session override) • default off • session override: ultra`
+  - C：`Ponytail: current off (inherited) • default off • session override: none`
+- 重启后新建会话 D（`session-566c400d-53a7-4c95-a18c-0452514bce2a`）执行 `/ponytail status`：`Ponytail: current off (inherited) • default off • session override: none`。
+- 重启后修改全局默认（在 C 执行 `/ponytail default lite`）：
+  - C：`Ponytail: current lite (inherited) • default lite • session override: none`
+  - A：`Ponytail: current full (session override) • default lite • session override: full`（不受默认变更影响）
+  - B：`Ponytail: current ultra (session override) • default lite • session override: ultra`（不受默认变更影响）
+  - 本会话（无独立设置）也在下一轮真实收到 lite 模式提示词，随后恢复默认 off 时收到 `Ponytail mode changed; ...`。
+- `/ponytail reset` 与显式 Off 的 GUI 实测：A 执行 reset 返回 `Ponytail session override cleared; current mode lite (inherited from default).`，随后 status 为 `current lite (inherited) • default lite • session override: none`；C 执行 `/ponytail off` 后为 `current off (session override) • default lite • session override: off`，再 reset 回到 `current lite (inherited) • default lite • session override: none`。
+- 验收后已恢复现场：在 C 执行 `/ponytail default off`（`Default Ponytail mode set to off.`），A/B 均 reset；`%APPDATA%\ponytail\config.json` 最终为 `{"defaultMode":"off"}`，`storages/ponytail_session_modes/sessions/` 最终为空（测试产生的覆盖记录全部清除）。三个测试会话保留在侧栏供查看（另有新建的空白 D 草稿不显示在侧栏）。
+- 上述 `/ponytail` 输出均可从各会话的 `session.v4.jsonl.zstd` 的 `command/done` 记录复核（全部 `kind: "success"`）；截图含重启后 A 的 `current full (session override) • default off`、C 的显式 off/reset 等。

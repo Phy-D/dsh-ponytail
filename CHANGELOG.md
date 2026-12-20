@@ -31,6 +31,7 @@
 
 - 更新 `tests/dsh.test.js`，新增 `tests/dsh-persistence.test.js`、`tests/dsh-helpers.js`，覆盖默认 off、A/B/C 会话隔离、热重载/重启恢复、默认变更、reset 与显式 off、并发写入、写入/删除/自然语言取消失败、单条损坏记录、会话删除清理、无重复注册与提示词文本一致性。
 - 新增 `docs/dsh-persistence.md` 记录实现细节与验收矩阵。
+- 已在 DSH Desktop 0.3.0-rc.4 上通过 CUA 控制 GUI 新建真实会话 A/B/C，并完成真实进程重启（Electron 主进程 + Host，旧 PID 5756/42780 → 新 PID 48644/34976）验收：重启后 A=full、B=ultra、C=继承 off，新会话 D 仍为 off；修改全局默认 lite 后 A/B 保持各自覆盖、C 继承 lite；reset 与显式 off 均符合预期。验收后已恢复默认 `off` 并清除测试覆盖记录；详见 `docs/dsh-persistence.md` §6。
 
 ## 上游基线
 

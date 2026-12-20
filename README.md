@@ -133,6 +133,8 @@ node --test tests/dsh.test.js tests/dsh-persistence.test.js   # 仅 DSH 相关�
 - `tests/dsh-persistence.test.js`：使用**真实的 `@deepseek-ai/dsh-storage-domain`** `DomainFacility` + 内存 `KvFacet` 后端覆盖：A=full / B=ultra / C=默认 off 互不影响；热重载与模拟重启后恢复；新会话仍 off；修改全局默认时显式会话不受影响、未设置会话继承；`reset`；并发写入；写入/删除/自然语言取消失败；单条损坏记录备份跳过；删除会话后的残留清理；热重载后只有一个提示词小节/一个命令/七个技能、Full 指令文本与上游过滤结果完全一致且 Off 无固定 Token 开销。
 - `tests/dsh-helpers.js`：上述测试共用的 Cordis 风格模拟上下文与可注入故障的内存 `KvFacet`（不是生产代码）。
 
+本地实装验收（2026-12-20）：在 DSH Desktop 0.3.0-rc.4 上通过 CUA 控制 GUI 创建三个真实会话并分别设为 Full / Ultra / 继承 Off，真实重启 Electron 主进程与 Host 后历史会话分别恢复原模式、新会话仍为 Off；随后实测修改全局默认、`/ponytail reset`、显式 Off 与继承的区别，最终恢复全局默认 `off` 并清理测试覆盖记录。证据与步骤见 [docs/dsh-persistence.md](docs/dsh-persistence.md) §6。
+
 测试矩阵与本地验收记录见 [docs/dsh-persistence.md](docs/dsh-persistence.md)。注意：上游 `tests/correctness.test.js` 需要 Python `pandas`，`tests/hooks.test.js` 在缺少 POSIX shell 工具的 Windows 环境有既有平台差异；在具备依赖的 Linux CI 上应全量运行 `npm test`。
 
 ## 已知限制
