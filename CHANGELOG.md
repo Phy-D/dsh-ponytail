@@ -19,6 +19,7 @@
 ### 测试
 
 - 新增 `tests/dsh.test.js` 回归：`full，你好`/`full 你好`/`ULTRA，Please...` 正确保存模式并转发原文；仅尾随标点不转发；`status/reset/default` 带多余文字报错且不转发；写入失败不转发；转发抛错保留模式并返回错误。
+- 已在本地 DSH Desktop 0.3.0-rc.4 热升级到 5.5.1 并用 CUA 真实复测：新会话输入 `/ponytail full，你好` 显示 `Ponytail mode set to full; message sent.`，用户气泡 `你好` 与模型回复正常出现；随后 `/ponytail reset` 清除测试覆盖并恢复全局默认 `off`。
 
 ## 5.5.0 — 2026-12-20
 

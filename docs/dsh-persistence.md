@@ -153,3 +153,9 @@ DSH 的 `parseCommand` 只把行首 `/ponytail` 后的全部内容作为 `rawInp
 - `/ponytail reset` 与显式 Off 的 GUI 实测：A 执行 reset 返回 `Ponytail session override cleared; current mode lite (inherited from default).`，随后 status 为 `current lite (inherited) • default lite • session override: none`；C 执行 `/ponytail off` 后为 `current off (session override) • default lite • session override: off`，再 reset 回到 `current lite (inherited) • default lite • session override: none`。
 - 验收后已恢复现场：在 C 执行 `/ponytail default off`（`Default Ponytail mode set to off.`），A/B 均 reset；`%APPDATA%\ponytail\config.json` 最终为 `{"defaultMode":"off"}`，`storages/ponytail_session_modes/sessions/` 最终为空（测试产生的覆盖记录全部清除）。三个测试会话保留在侧栏供查看（另有新建的空白 D 草稿不显示在侧栏）。
 - 上述 `/ponytail` 输出均可从各会话的 `session.v4.jsonl.zstd` 的 `command/done` 记录复核（全部 `kind: "success"`）；截图含重启后 A 的 `current full (session override) • default off`、C 的显式 off/reset 等。
+
+### 5.5.1 命令转发实测（2026-12-21）
+
+- 用户反馈在 DSH 输入框发送 `/ponytail full，你好` 时，实际 `command/run.args` 为 `" full，你好"`（无 ASCII 空格，中文逗号属于参数），旧版报 `Unknown ponytail mode "full，你好"`；随后用户必须删除行首的原子 `/ponytail` 命令 chip 才能把 `你好` 作为普通聊天发出。已确认这是 DSH 命令 chip 边界叠加旧解析器只按 ASCII 空白切词导致，不是存储丢数据。
+- 5.5.1 已通过 `plugin_manager install_bundle` 热升级到 `github:Phy-D/dsh-ponytail#01f5496204b126ec7aa35ef51c645dd39fb03999`（`application: "applied"`，`warnings: []`，未重启 DSH）。用 CUA 新建会话并输入 `/ponytail full，你好` 后，真实 GUI 显示 `Ponytail mode set to full; message sent.`，紧接着出现用户气泡 `你好` 与模型回复 `你好！有什么我能帮你的？`（会话自动标题 `打招呼`）。随后在该测试会话执行 `/ponytail reset` 返回 `Ponytail session override cleared; current mode off (inherited from default).`，清除了本次测试覆盖记录。
+- 验收后重新写入 `%APPDATA%\ponytail\config.json` 为 `{"defaultMode":"off"}`；存储域中只保留用户此前自己设置的会话 `session-566c400d-53a7-4c95-a18c-0452514bce2a` 的 `full` 记录（未替用户改动），新测试会话记录已清除。

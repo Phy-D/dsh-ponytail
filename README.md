@@ -138,6 +138,8 @@ node --test tests/dsh.test.js tests/dsh-persistence.test.js   # 仅 DSH 相关�
 
 本地实装验收（2026-12-20）：在 DSH Desktop 0.3.0-rc.4 上通过 CUA 控制 GUI 创建三个真实会话并分别设为 Full / Ultra / 继承 Off，真实重启 Electron 主进程与 Host 后历史会话分别恢复原模式、新会话仍为 Off；随后实测修改全局默认、`/ponytail reset`、显式 Off 与继承的区别，最终恢复全局默认 `off` 并清理测试覆盖记录。证据与步骤见 [docs/dsh-persistence.md](docs/dsh-persistence.md) §6。
 
+5.5.1 补充实测（2026-12-21）：热升级到 `v5.5.1` 后在真实 GUI 新会话输入 `/ponytail full，你好`，命令返回 `Ponytail mode set to full; message sent.`，用户消息 `你好` 和模型回复均正常出现；随后 `/ponytail reset` 清除测试覆盖并恢复默认 `off`。
+
 测试矩阵与本地验收记录见 [docs/dsh-persistence.md](docs/dsh-persistence.md)。注意：上游 `tests/correctness.test.js` 需要 Python `pandas`，`tests/hooks.test.js` 在缺少 POSIX shell 工具的 Windows 环境有既有平台差异；在具备依赖的 Linux CI 上应全量运行 `npm test`。
 
 ## 已知限制
