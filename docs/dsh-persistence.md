@@ -1,6 +1,6 @@
 # 会话模式持久化：设计与验收
 
-本文对应 `dsh-ponytail-phy-d@5.5.0`（Phy-D/dsh-ponytail）。目标是在不扩展无关功能、不改动 Ponytail 上游规则与技能的前提下，解决原 DSH 适配版用 `WeakMap` 保存会话模式导致 DSH 重启后丢失的问题。
+本文对应 `dsh-ponytail-phy-d@5.5.1`（Phy-D/dsh-ponytail）。目标是在不扩展无关功能、不改动 Ponytail 上游规则与技能的前提下，解决原 DSH 适配版用 `WeakMap` 保存会话模式导致 DSH 重启后丢失的问题。
 
 ## 1. 需求拆解
 
@@ -83,7 +83,17 @@ pinned config.defaultMode
 | A reset 后默认 lite | `Ponytail: current lite (inherited) • default lite • session override: none` |
 | 存储域不可用 | `Ponytail: current off (inherited) • default off • session override: unavailable` |
 
-### 4.4 清理与异常
+### 4.4 命令参数与转发消息（5.5.1）
+
+DSH 的 `parseCommand` 只把行首 `/ponytail` 后的全部内容作为 `rawInput` 交给命令处理器，不会自动拆成「命令 + 聊天消息」。因此插件自己定义完整的参数语法：
+
+- `/ponytail <lite|full|ultra|off> [message]`：模式词后若不是 ASCII 字母/数字/下划线/连字符，则其后为可选消息；分隔符接受空白及中英文标点 `， , 。 . ; ； : ： ! ！ ? ？ 、`。消息内部的大小写和标点保持原样，模式词本身转小写。仅尾随分隔标点（如 `full。`）视为没有消息。
+- 模式写入存储域成功后，如果存在消息，则调用 `agent.followup(createUserMessage({ content: [{ type: 'text', text: message }], source: { kind: 'user' } }))`，与 DSH 一等命令 `/plan`、`/goal` 转发用户文本的方式一致；命令结果文本为 `Ponytail mode set to <mode>; message sent.`。模式写入失败时返回错误且**不发送**消息；`followup` 抛错时返回「模式已保存但消息发送失败」的错误。
+- `/ponytail status`、`/ponytail reset`、`/ponytail default <mode>` 不接受额外文字；除纯尾随分隔标点外，带文字会返回 `... does not take trailing text (...)` 的明确错误，不会静默丢掉用户输入。`fullish` 等未知模式仍返回 `Unknown ponytail mode`。
+- 依赖 DSH 自带 `@deepseek-ai/dsh-llm` 的 `createUserMessage`（peer/devDependency `0.3.0-rc.4`，不额外安装第二份 DSH）。
+- 若用户在 DSH 输入框只输入了普通聊天文字，却仍看到原子 `/ponytail` 命令 chip：第一次 Backspace 选中整个 chip，第二次删除并释放为普通文本；或者使用 `/ponytail <mode> <消息>` 一步完成。该行为来自 DSH 原生的命令 chip，不是插件可以改写的聊天边界。
+
+### 4.5 清理与异常
 
 - 加载时清理：`pruneStaleOverrides` 读取 `table.keys()`；无记录直接返回。读取 `sessionPersistence.list()` 得到持久化的会话 ID，再合并 live `sessions.list()` 的 ID。仅删除不在集合中的键。`sessionPersistence` 不存在时跳过；`list()` 抛错时记录 warning 并跳过；`deleteMany` 抛错时记录 warning，不阻止插件加载。这样热重载不会误删「刚创建但还没有 flush 到会话日志」的活跃会话记录。
 - 单条损坏：由 `DomainFacility.open` 调 `backupRecord` 后跳过，其他会话继续恢复；测试断言备份中包含坏记录原值。
@@ -93,7 +103,7 @@ pinned config.defaultMode
 
 ## 5. 自动化测试矩阵
 
-运行：`npm ci --no-audit --no-fund && node --test tests/dsh.test.js tests/dsh-persistence.test.js`（2026-12-20 本地：15/15 通过）。
+运行：`npm ci --no-audit --no-fund && node --test tests/dsh.test.js tests/dsh-persistence.test.js tests/dsh-package.test.js`（2026-12-21 5.5.1 本地：20/20 通过；其中新增 2 项模式后跟消息的转发与失败回归）。
 
 测试使用真实的 `@deepseek-ai/dsh-storage-domain` `DomainFacility`（来自 npm 的 0.3.0-rc.4，与 DSH 0.3.0-rc.4 同版本）配合内存 `KvFacet` 模拟持久化后端。热重载用同一 `DomainFacility` 实例关闭旧插件后再 `open`；重启用同一持久化数据上的全新 `DomainFacility` 实例；两者都走同一份插件 `apply()`、同一套域声明与真实域层校验/写链。
 
@@ -118,7 +128,7 @@ pinned config.defaultMode
 
 - 全量测试命令：`npm test`（根测试 + `pi-extension`）。
 - 本地基线（改动前，Windows 11、Node v26.13.0）：399 项中 387 pass / 2 fail / 10 skipped；两个失败均为上游环境依赖（`tests/correctness.test.js` 的 pandas 检查、`tests/hooks.test.js` 的 POSIX shell 相关子项），与本改动无关。改动后结果见交付报告与 Release 说明。
-- 改动后全量结果（Windows 11、Node v26.13.0）：412 项中 **399 pass / 3 fail / 10 skipped**。3 个失败均为与本改动无关的既有/环境项：`tests/correctness.test.js`（缺 pandas）、`tests/hooks.test.js`（Windows 上 `nudge must point at the config-dir copy, not the plugin cache (#1032)`，改动前基线同样失败）、`tests/band-ledger.test.js` 的并发 writer 在 Windows 清理临时目录时偶发 `EPERM`（改动前基线曾通过，单独重跑仍受本机临时目录锁影响）。其余全部通过，包括 `tests/hermes-plugin.test.js`（版本清单已同步到 5.5.0 后）。
+- 改动后全量结果（5.5.1，Windows 11、Node v26.13.0）：414 项中 **401 pass / 3 fail / 10 skipped**（5.5.0 时为 412 项 / 399 pass；5.5.1 新增 2 项转发回归）。3 个失败均为与本改动无关的既有/环境项：`tests/correctness.test.js`（缺 pandas）、`tests/hooks.test.js`（Windows 上 `nudge must point at the config-dir copy, not the plugin cache (#1032)`，改动前基线同样失败）、`tests/band-ledger.test.js` 的并发 writer 在 Windows 清理临时目录时偶发 `EPERM`（改动前基线曾通过，单独重跑仍受本机临时目录锁影响）。其余全部通过，包括 `tests/hermes-plugin.test.js`（版本清单已同步到 5.5.1 后）。
 - 本地 DSH 实装：Desktop 0.3.0-rc.4，profile `desktop`；2026-12-20 通过 DSH 原生 `plugin_manager install_bundle` 安装 `github:Phy-D/dsh-ponytail#887ea2ab091c794ee09f326817985ab299ef2a43`，返回 `application: "applied"`、`version: "5.5.0"`、`warnings: []`，安装阶段**未重启 DSH**、由热重载生效。随后 `list_bundles` 显示 `dsh-ponytail-phy-d` 已安装、`enabled: true`、`availability: "profile"`，唯一插件行为 `include:ponytail`（无原适配版或上游 Ponytail 重复项）；当前会话可用技能目录热新增了 `ponytail-audit/debt/gain/help/review`（`ponytail` 与用户专用的 `ponytail-task-to-pr` 按设计不暴露给模型），证明插件已热重载并注册技能。
 - 全局默认已通过上游 `writeDefaultMode('off')`（即 `/ponytail default off` 的同一实现）持久化到 `%APPDATA%\ponytail\config.json`：`{"defaultMode":"off"}`。
 

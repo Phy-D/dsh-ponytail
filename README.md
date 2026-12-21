@@ -38,16 +38,16 @@ Ponytail 让 AI 编程 Agent 像一位「最懒的资深开发」思考：**最�
 
 ### 方式二：DSH 原生插件管理 / `dsh plugin`
 
-从 GitHub Release 安装（示例为 v5.5.0，后续版本替换版本号即可）：
+从 GitHub Release 安装（示例为 v5.5.1，后续版本替换版本号即可）：
 
 ```bash
-dsh plugin --profile desktop add https://github.com/Phy-D/dsh-ponytail/releases/download/v5.5.0/dsh-ponytail-phy-d-5.5.0.tgz
+dsh plugin --profile desktop add https://github.com/Phy-D/dsh-ponytail/releases/download/v5.5.1/dsh-ponytail-phy-d-5.5.1.tgz
 ```
 
 或直接使用 Git 源：
 
 ```bash
-dsh plugin --profile desktop add github:Phy-D/dsh-ponytail#v5.5.0
+dsh plugin --profile desktop add github:Phy-D/dsh-ponytail#v5.5.1
 ```
 
 在 Agent 内也可用 DSH 原生 `plugin_manager` 的 `install_bundle` 安装。若希望之后用 `updateBundle` 原地升级，请安装**固定到完整 40 位提交 SHA** 的 Git 规格（例如 `github:Phy-D/dsh-ponytail#<40位commit>`）；DSH 只会把完整 SHA 的 Git 规格标记为可更新。Release 标签 `v5.5.0` 指向该提交，可从 Release 页面或 `git ls-remote` 取得 SHA。
@@ -66,6 +66,9 @@ dsh plugin --profile desktop add github:Phy-D/dsh-ponytail#v5.5.0
 
 - 新会话默认等级 `off`，不会注入 Ponytail 指令。
 - 切换当前会话：`/ponytail lite`、`/ponytail full`、`/ponytail ultra`；关闭：`/ponytail off`。设置会按会话 ID 持久化，重启、热重载或重开历史会话后恢复。
+- **命令后直接带消息**（与 DSH 一等命令 `/plan`、`/goal` 的习惯一致）：`/ponytail full 你好` 或中文输入法自然的 `/ponytail full，你好`。插件会先保存模式，成功后再把 `你好` 作为一条普通用户消息（`source.kind = 'user'`）发给模型；空格、中英文逗号/句号/分号/冒号/问号/感叹号/顿号都可作为模式与消息的分隔。模式写入失败时不会发送消息。仅尾随标点（如 `/ponytail full。`）仍只设置模式。
+- `status`、`reset`、`default <mode>` 必须单独发送，后面带文字会得到明确错误而不会静默丢弃；`fullish` 这类未知模式仍报 `Unknown ponytail mode`。
+- **为什么 `/ponytail ... 你好` 会被当成命令**：DSH 会把行首的 `/ponytail` 变成原子的命令 chip，整行交给命令处理器，而不会自动拆成“命令 + 聊天消息”。因此想聊天时不要保留命令 chip；想一步完成“设模式 + 发消息”请用上面的 `/ponytail <mode> <消息>`；若只想发 `你好`，先删掉整个命令 chip（第一次 Backspace 选中 chip，第二次删除）再输入。这是 DSH 的命令/聊天边界，不是插件吞消息。
 - 查看状态：`/ponytail` 或 `/ponytail status`：
   - 继承默认：`Ponytail: current lite (inherited) • default lite • session override: none`
   - 有独立设置：`Ponytail: current full (session override) • default off • session override: full`
@@ -155,7 +158,7 @@ node --test tests/dsh.test.js tests/dsh-persistence.test.js   # 仅 DSH 相关�
 | `dsh/locale/en.json`、`dsh/locale/zh.json` | 插件管理器中显示的名称与说明 |
 | `tests/dsh.test.js`、`tests/dsh-persistence.test.js`、`tests/dsh-helpers.js` | 适配层与持久化测试及测试辅助 |
 | `docs/dsh-persistence.md` | 持久化设计、状态/清理语义、测试矩阵 |
-| `CHANGELOG.md` | 变更记录（含 5.5.0） |
+| `CHANGELOG.md` | 变更记录（含 5.5.1 / 5.5.0） |
 | `assets/logo-dark.png` | 复用上游 logo 作为插件图标（MIT） |
 | `docs/dsh-go-market*.md/json` | 原适配版保留的历史市场材料，非本 Fork 发布渠道 |
 
@@ -167,4 +170,4 @@ node --test tests/dsh.test.js tests/dsh-persistence.test.js   # 仅 DSH 相关�
 
 ## English summary
 
-A fork of [KratosLee-6/dsh-ponytail](https://github.com/KratosLee-6/dsh-ponytail) (itself adapting [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), MIT) that adds durable per-session Ponytail modes for DeepSeek Harness. Session overrides are stored by stable DSH session id in the native `ctx.storageDomain` domain `ponytail_session_modes`, so they survive restarts, plugin hot reloads, and reopening historical sessions. The adapter default is `off`; `/ponytail reset` clears a session override so it inherits the global default again, and `/ponytail status` reports the effective mode, source, global default, and the session override. Upstream rules, all seven skills, and hook scripts are reused unchanged, with no duplicate registration or tools. Package `dsh-ponytail-phy-d` is private and distributed only via GitHub Releases (no npm publication; the original `dsh-ponytail-kratos` package is untouched). Requires DSH `^0.3.0-rc.4`. See [docs/dsh-persistence.md](docs/dsh-persistence.md) for the design and test matrix.
+A fork of [KratosLee-6/dsh-ponytail](https://github.com/KratosLee-6/dsh-ponytail) (itself adapting [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail), MIT) that adds durable per-session Ponytail modes for DeepSeek Harness. Session overrides are stored by stable DSH session id in the native `ctx.storageDomain` domain `ponytail_session_modes`, so they survive restarts, plugin hot reloads, and reopening historical sessions. The adapter default is `off`; `/ponytail reset` clears a session override so it inherits the global default again, and `/ponytail status` reports the effective mode, source, global default, and the session override. `/ponytail <mode> [message]` (including `/ponytail full，你好`) saves the mode and forwards the trailing text as a normal user message; `status`, `reset`, and `default` reject trailing text explicitly. Upstream rules, all seven skills, and hook scripts are reused unchanged, with no duplicate registration or tools. Package `dsh-ponytail-phy-d` is private and distributed only via GitHub Releases (no npm publication; the original `dsh-ponytail-kratos` package is untouched). Requires DSH `^0.3.0-rc.4`. See [docs/dsh-persistence.md](docs/dsh-persistence.md) for the design and test matrix.

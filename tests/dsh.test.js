@@ -235,3 +235,91 @@ test('status reports unavailable persistence instead of crashing', async () => {
     await mock.disposeAll();
   });
 });
+
+test('mode followed by punctuation/whitespace and a message forwards that message', async () => {
+  await withIsolatedConfig(async () => {
+    const { apply, parsePonytailCommand } = await load();
+    const storage = await createMemoryStorage();
+    const mock = makeCtx({ storageDomain: storage.createFacility() });
+    await apply(mock.ctx, {});
+    const command = mock.commands.get('ponytail');
+    const section = mock.sections.get('ponytail:instructions');
+    const session = { id: 'session-forward' };
+    const sent = [];
+    const agent = {
+      session,
+      followup(message) { sent.push(message); },
+    };
+
+    let result = await command.handler({ agent, rawInput: ' full，你好' });
+    assert.deepEqual(result, { kind: 'success', text: 'Ponytail mode set to full; message sent.' });
+    assert.deepEqual(storage.records(DOMAIN)['session-forward'], { mode: 'full' });
+    assert.match(sectionText(section, session), /level: full/);
+    assert.equal(sent.length, 1);
+    assert.equal(typeof sent[0].id, 'string');
+    assert.equal(sent[0].role, 'user');
+    assert.deepEqual(sent[0].source, { kind: 'user' });
+    assert.deepEqual(sent[0].content, [{ type: 'text', text: '你好' }]);
+
+    result = await command.handler({ agent, rawInput: ' ULTRA，Please check this, 好吗？' });
+    assert.equal(result.text, 'Ponytail mode set to ultra; message sent.');
+    assert.equal(storage.records(DOMAIN)['session-forward'].mode, 'ultra');
+    assert.deepEqual(sent[1].content, [{ type: 'text', text: 'Please check this, 好吗？' }]);
+
+    result = await command.handler({ agent, rawInput: ' lite。' });
+    assert.deepEqual(result, { kind: 'success', text: 'Ponytail mode set to lite.' });
+    assert.equal(sent.length, 2, 'trailing punctuation alone does not count as a message');
+    assert.equal(storage.records(DOMAIN)['session-forward'].mode, 'lite');
+
+    for (const rawInput of [' status 你好', ' reset 你好', ' default full 你好']) {
+      result = await command.handler({ agent, rawInput });
+      assert.equal(result.kind, 'error');
+      assert.match(result.text, /does not take trailing text/);
+    }
+    assert.equal(sent.length, 2);
+    assert.equal(storage.records(DOMAIN)['session-forward'].mode, 'lite');
+
+    storage.faults.failPut = new Error('disk full');
+    result = await command.handler({ agent, rawInput: ' off 你好' });
+    assert.equal(result.kind, 'error');
+    assert.match(result.text, /disk full/);
+    assert.equal(sent.length, 2, 'a failed mode write must not send the message');
+    assert.equal(storage.records(DOMAIN)['session-forward'].mode, 'lite');
+    await mock.disposeAll();
+
+    assert.deepEqual(parsePonytailCommand(' full，你好', 'off', 'off'), { type: 'set-mode', mode: 'full', message: '你好' });
+    assert.deepEqual(parsePonytailCommand(' full 你好，世界 ', 'off', 'off'), { type: 'set-mode', mode: 'full', message: '你好，世界' });
+    assert.deepEqual(parsePonytailCommand(' full。', 'off', 'off'), { type: 'set-mode', mode: 'full' });
+    assert.deepEqual(parsePonytailCommand(' status，', 'off', 'off'), { type: 'status' });
+    assert.deepEqual(parsePonytailCommand(' reset，', 'off', 'off'), { type: 'reset' });
+    assert.deepEqual(parsePonytailCommand(' status 你好', 'off', 'off'), {
+      type: 'invalid', reason: 'trailing-text', command: 'status', trailing: '你好',
+    });
+    assert.deepEqual(parsePonytailCommand(' default lite 你好', 'off', 'off'), {
+      type: 'invalid', reason: 'trailing-text', command: 'default lite', trailing: '你好',
+    });
+    assert.deepEqual(parsePonytailCommand(' fullish', 'off', 'off'), {
+      type: 'invalid', reason: 'invalid-mode', mode: 'fullish',
+    });
+  });
+});
+
+test('a forwarded message failure reports that the mode was saved and keeps the error', async () => {
+  await withIsolatedConfig(async () => {
+    const { apply } = await load();
+    const storage = await createMemoryStorage();
+    const mock = makeCtx({ storageDomain: storage.createFacility() });
+    await apply(mock.ctx, {});
+    const command = mock.commands.get('ponytail');
+    const session = { id: 'session-forward-fail' };
+    const agent = {
+      session,
+      followup() { throw new Error('inbox closed'); },
+    };
+    const result = await command.handler({ agent, rawInput: ' full 你好' });
+    assert.equal(result.kind, 'error');
+    assert.match(result.text, /mode set to full, but the message could not be sent: inbox closed/);
+    assert.deepEqual(storage.records(DOMAIN)['session-forward-fail'], { mode: 'full' });
+    await mock.disposeAll();
+  });
+});

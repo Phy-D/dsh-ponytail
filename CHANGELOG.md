@@ -2,6 +2,24 @@
 
 本文件记录 Phy-D/dsh-ponytail（`dsh-ponytail-phy-d`）相对原 DSH 适配版 `KratosLee-6/dsh-ponytail` / `dsh-ponytail-kratos` 的变更。Ponytail 上游规则与七个专项 Skill 的版本跟随 `README.upstream.md` 所记录的上游快照，本 Fork 未改动其内容。
 
+## 5.5.1 — 2026-12-21
+
+### 修复
+
+- 修复 `/ponytail full，你好`（中文输入法在模式后直接跟全角逗号/句号/空格和消息）被当作单一模式词 `full，你好` 而报 `Unknown ponytail mode` 的问题；此前 `/ponytail full 你好` 也会静默忽略后半句，用户消息不会被模型收到。
+- 现在 `/ponytail <lite|full|ultra|off> [message]` 在保存模式成功后，把 `message` 通过 `agent.followup(createUserMessage(...))` 作为普通 `user` 消息发给模型（与 DSH 一等命令 `/plan`、`/goal` 的转发约定一致）；保留消息原始大小写与内部标点，模式与消息可用空白或中英文标点分隔。模式写入失败时不发送消息；转发抛错时返回「模式已保存但消息发送失败」。
+- `/ponytail status|reset|default <mode>` 后的多余文字改为显式报错（`does not take trailing text`），不再静默丢弃；`fullish` 这类未知模式仍报 `Unknown ponytail mode`。
+- 命令 `input.hint` 更新为 `[lite|full|ultra|off] [message] | reset | status | default <mode>`；README/设计文档补充 DSH 原子命令 chip 的说明：行首 `/ponytail ...` 整行都是命令，不会自动变成聊天消息；普通聊天请删除 chip 或使用 `/ponytail <mode> <消息>` 一步发送。
+
+### 变更
+
+- 新增 DSH 自带 `@deepseek-ai/dsh-llm` 的 peerDependency（devDependency `0.3.0-rc.4`，用于 `createUserMessage`），不安装第二份 DSH。
+- 版本升至 `5.5.1`（根 `package.json` 及 6 个其他 host 清单、`plugin.yaml`）。
+
+### 测试
+
+- 新增 `tests/dsh.test.js` 回归：`full，你好`/`full 你好`/`ULTRA，Please...` 正确保存模式并转发原文；仅尾随标点不转发；`status/reset/default` 带多余文字报错且不转发；写入失败不转发；转发抛错保留模式并返回错误。
+
 ## 5.5.0 — 2026-12-20
 
 ### 新增

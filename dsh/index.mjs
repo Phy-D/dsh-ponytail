@@ -25,6 +25,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 
 const require = createRequire(import.meta.url)
 const {
@@ -43,8 +44,11 @@ export const inject = ['systemPrompt', 'storageDomain']
 
 const PLUGIN_ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const SKILLS_DIR = join(PLUGIN_ROOT, 'skills')
-const COMMAND_HINT = '[lite|full|ultra|off|reset|status|default <mode>]'
+const COMMAND_HINT = '[lite|full|ultra|off] [message] | reset | status | default <mode>'
 const RUNTIME_MODES = ['off', 'lite', 'full', 'ultra']
+// DSH turns a leading `/ponytail` into an atomic command chip, so everything
+// after the command name is rawInput. Accept the separators IMEs commonly insert.
+const TRAILING_SEPARATORS = /^[\s，,。.;；:：!！?？、]+/u
 
 /** Adapter default when neither the row config, the env var, nor upstream config names a mode. */
 export const PLUGIN_DEFAULT_MODE = 'off'
@@ -180,7 +184,14 @@ export function loadSkills() {
 }
 
 /**
- * Interpret the `/ponytail` argument grammar, mirroring the original Pi/OpenCode command.
+ * Interpret the `/ponytail` argument grammar.
+ *
+ * DSH command lines are not chat messages: everything after `/ponytail` is
+ * `rawInput`. Following first-party `/plan` and `/goal`, a mode may be followed
+ * by a separator (whitespace or Chinese/ASCII punctuation) and a message; the
+ * handler sets the mode and forwards that message as an ordinary user prompt.
+ * Status/reset/default take no trailing text, so they reject it explicitly
+ * instead of silently dropping what the user typed.
  * @param rawInput command text after `/ponytail`.
  * @param currentMode the session's current effective mode.
  * @param fallbackMode the configured global default mode.
@@ -188,24 +199,41 @@ export function loadSkills() {
  */
 export function parsePonytailCommand(rawInput, currentMode, fallbackMode = PLUGIN_DEFAULT_MODE) {
   const fallback = normalizeMode(fallbackMode) ?? PLUGIN_DEFAULT_MODE
-  const text = String(rawInput || '').trim().toLowerCase()
-  if (text === '') {
+  const trimmed = String(rawInput ?? '').trim()
+  if (trimmed === '') {
     if (currentMode && currentMode !== 'off') return { type: 'status' }
     return { type: 'set-mode', mode: fallback === 'off' ? 'full' : fallback }
   }
-  const [primary, secondary] = text.split(/\s+/)
-  if (primary === 'status') return { type: 'status' }
-  if (primary === 'reset') return { type: 'reset' }
-  if (primary === 'default') {
-    const mode = normalizeMode(secondary)
-    return mode === null
-      ? { type: 'invalid', reason: 'invalid-default-mode' }
-      : { type: 'set-default', mode }
+  const modeMatch = /^(off|lite|full|ultra)(?![a-z0-9_-])([\s\S]*)$/iu.exec(trimmed)
+  if (modeMatch !== null) {
+    const mode = modeMatch[1].toLowerCase()
+    const message = modeMatch[2].replace(TRAILING_SEPARATORS, '').trim()
+    return message === '' ? { type: 'set-mode', mode } : { type: 'set-mode', mode, message }
   }
-  const mode = normalizeMode(primary)
-  return mode === null
-    ? { type: 'invalid', reason: 'invalid-mode', mode: primary }
-    : { type: 'set-mode', mode }
+  const commandMatch = /^(status|reset|default)(?![a-z0-9_-])([\s\S]*)$/iu.exec(trimmed)
+  if (commandMatch !== null) {
+    const command = commandMatch[1].toLowerCase()
+    const rest = commandMatch[2].replace(TRAILING_SEPARATORS, '').trim()
+    if (command === 'status') {
+      return rest === ''
+        ? { type: 'status' }
+        : { type: 'invalid', reason: 'trailing-text', command: 'status', trailing: rest }
+    }
+    if (command === 'reset') {
+      return rest === ''
+        ? { type: 'reset' }
+        : { type: 'invalid', reason: 'trailing-text', command: 'reset', trailing: rest }
+    }
+    const defaultMatch = /^(off|lite|full|ultra)(?![a-z0-9_-])([\s\S]*)$/iu.exec(rest)
+    if (defaultMatch === null) return { type: 'invalid', reason: 'invalid-default-mode' }
+    const mode = defaultMatch[1].toLowerCase()
+    const extra = defaultMatch[2].replace(TRAILING_SEPARATORS, '').trim()
+    return extra === ''
+      ? { type: 'set-default', mode }
+      : { type: 'invalid', reason: 'trailing-text', command: `default ${mode}`, trailing: extra }
+  }
+  const primary = trimmed.split(/\s+/u)[0].toLowerCase()
+  return { type: 'invalid', reason: 'invalid-mode', mode: primary }
 }
 
 /** Read an optional Cordis service without requiring it as a hard dependency. */
@@ -387,7 +415,7 @@ export async function apply(ctx, config) {
   ctx.inject(['commands'], (commandCtx) => {
     commandCtx.effect(() => commandCtx.commands.register({
       name: 'ponytail',
-      description: 'Switch ponytail intensity level (lite/full/ultra/off), reset or report the session mode, or set the default',
+      description: 'Switch ponytail level (lite/full/ultra/off), optionally sending a message, reset/report the session mode, or set the default',
       input: { hint: COMMAND_HINT },
       handler: async ({ agent, rawInput }) => {
         const session = agent.session
@@ -441,6 +469,26 @@ export async function apply(ctx, config) {
           } catch (error) {
             return { kind: 'error', text: `Failed to save ponytail mode: ${errorText(error)}` }
           }
+          if (parsed.message !== undefined) {
+            if (typeof agent?.followup !== 'function') {
+              return {
+                kind: 'error',
+                text: `Ponytail mode set to ${parsed.mode}, but this session cannot accept the forwarded message.`,
+              }
+            }
+            try {
+              agent.followup(createUserMessage({
+                content: [{ type: 'text', text: parsed.message }],
+                source: { kind: 'user' },
+              }))
+            } catch (error) {
+              return {
+                kind: 'error',
+                text: `Ponytail mode set to ${parsed.mode}, but the message could not be sent: ${errorText(error)}`,
+              }
+            }
+            return { kind: 'success', text: `Ponytail mode set to ${parsed.mode}; message sent.` }
+          }
           return { kind: 'success', text: `Ponytail mode set to ${parsed.mode}.` }
         }
         if (parsed.type === 'reset') {
@@ -469,9 +517,18 @@ export async function apply(ctx, config) {
               : `Ponytail has no session override to clear; current mode ${effective} (inherited from default).`,
           }
         }
+        if (parsed.type === 'invalid' && parsed.reason === 'trailing-text') {
+          return {
+            kind: 'error',
+            text: `/ponytail ${parsed.command} does not take trailing text ("${parsed.trailing}"). Send the command alone, or use /ponytail full <message> to set a mode and send a message together.`,
+          }
+        }
+        if (parsed.type === 'invalid' && parsed.reason === 'invalid-default-mode') {
+          return { kind: 'error', text: 'Unknown default Ponytail mode. Use /ponytail default off|lite|full|ultra.' }
+        }
         return {
           kind: 'error',
-          text: `Unknown ponytail mode "${parsed.mode ?? parsed.reason}". Use lite, full, ultra, off, reset, status, or default <mode>.`,
+          text: `Unknown ponytail mode "${parsed.mode}". Use lite, full, ultra, off, reset, status, or default <mode>.`,
         }
       },
     }), 'dsh-ponytail: /ponytail command')

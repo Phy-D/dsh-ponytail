@@ -10,7 +10,7 @@ test('fork package metadata is distinct from the original adapter npm package', 
   const pkg = JSON.parse(read('package.json'));
   assert.equal(pkg.name, 'dsh-ponytail-phy-d');
   assert.notEqual(pkg.name, 'dsh-ponytail-kratos');
-  assert.equal(pkg.version, '5.5.0');
+  assert.equal(pkg.version, '5.5.1');
   assert.equal(pkg.private, true, 'fork must not be publishable to npm');
   assert.equal(pkg.publishConfig, undefined);
   assert.equal(pkg.license, 'MIT');
@@ -21,6 +21,7 @@ test('fork package metadata is distinct from the original adapter npm package', 
   assert.equal(pkg.bugs.url, 'https://github.com/Phy-D/dsh-ponytail/issues');
   assert.equal(pkg.dependencies['dsh-ponytail-kratos'], undefined);
   assert.equal(pkg.dependencies.zod, '^4.6.6');
+  assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-llm'], '>=0.3.0-rc.4 <0.4.0');
   assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-storage-domain'], '>=0.3.0-rc.4 <0.4.0');
   assert.ok(pkg.files.includes('dsh/'));
   assert.ok(fs.existsSync(path.join(root, 'LICENSE')));
@@ -48,6 +49,7 @@ test('fork docs describe persistence, reset, default off, and the new package na
   assert.match(readme, /不发布 npm|不占用原作者的 npm 包名/);
 
   const changelog = read('CHANGELOG.md');
+  assert.match(changelog, /^## 5\.5\.1/m);
   assert.match(changelog, /^## 5\.5\.0/m);
   assert.match(changelog, /storageDomain/);
 
