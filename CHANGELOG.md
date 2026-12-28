@@ -2,6 +2,29 @@
 
 本文件记录 Phy-D/dsh-ponytail（`dsh-ponytail-phy-d`）相对原 DSH 适配版 `KratosLee-6/dsh-ponytail` / `dsh-ponytail-kratos` 的变更。Ponytail 上游规则与七个专项 Skill 的版本跟随 `README.upstream.md` 所记录的上游快照，本 Fork 未改动其内容。
 
+## 5.5.2 — 2026-12-28
+
+### 修复
+
+- **DSH 0.4 下加载任何 ponytail 技能都整轮报错**:`dsh/index.mjs` 的 `loadSkills()` 注册技能对象时补 `source: 'runtime'`。
+  DSH 0.4 的 `dsh-skill` 在加载期要求 `source` 是字符串,缺这个字段时每个 ponytail 技能(含 `/ponytail`)
+  都以 `loaded skill source must be a string` 结束整轮运行。
+- **陈旧断言同步**:`tests/dsh-package.test.js` 的版本与两条 DSH peer 断言跟上本版(`5.5.2` / `<0.5.0-0`);
+  此前放宽声明的那次提交只改了 `package.json`,这两条断言一直是红的。
+
+### 变更
+
+- DSH 版本声明放宽:`engines.dsh` 由 `^0.3.0-rc.4` 改为 `>=0.3.0-rc.4 <0.5.0-0`,
+  `@deepseek-ai/dsh-llm` / `@deepseek-ai/dsh-storage-domain` 的 peer 上界由 `<0.4.0` 放宽到 `<0.5.0-0`,
+  使 0.4 的插件兼容门禁不再整行禁用本插件。
+- 版本升至 `5.5.2`:根 `package.json`、6 个 host 清单(`.claude-plugin` / `.codex-plugin` / `.devin-plugin` /
+  `.github/plugin` / `.qoder-plugin` / `gemini-extension.json`)、`plugin.yaml` 与 `package-lock.json` 同步。
+
+### 测试
+
+- `npm test`(Windows 11、本机):414 项中 **402 pass / 2 fail / 10 skipped**。两条失败与本次改动无关、改动前基线同样失败:
+  `csv: correct pandas one-liner passes`(本机缺 pandas)与 `tests/hooks.test.js`(Windows 上既有的 #1032 断言)。
+
 ## 5.5.1 — 2026-12-21
 
 ### 修复
