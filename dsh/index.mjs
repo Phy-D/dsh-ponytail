@@ -176,6 +176,7 @@ export function loadSkills() {
     skills.push({
       name: skillName,
       content: body,
+      source: 'runtime',
       invocation: { modelInvocable, userInvocable: skillName === 'ponytail' ? false : userInvocable },
       description,
     })
